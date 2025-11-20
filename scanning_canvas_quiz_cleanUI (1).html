@@ -1,0 +1,664 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Scanning Practice – Clean UI Version</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      height: 100%;
+      width: 100%;
+      background: radial-gradient(circle at top, #0f172a, #020617);
+      font-family: 'Poppins', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+      -ms-user-select: none;
+    }
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #wrapper {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 4vw;
+    }
+    canvas {
+      background: radial-gradient(circle at top left, #1d4ed8, #020617 65%, #7c3aed);
+      border-radius: 28px;
+      box-shadow: 0 30px 80px rgba(15,23,42,0.9);
+      border: 1px solid rgba(148,163,184,0.7);
+      display: block;
+    }
+    #securityOverlay {
+      position: absolute;
+      inset: 50%;
+      transform: translate(-50%, -50%);
+      min-width: 70%;
+      max-width: 90%;
+      border-radius: 24px;
+      background: rgba(15,23,42,0.96);
+      color: #e5e7eb;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      text-align: center;
+      padding: 16px 20px;
+      font-size: 14px;
+      z-index: 20;
+    }
+    #securityOverlay h2 {
+      margin-bottom: 8px;
+      font-size: 18px;
+    }
+    #securityOverlay button {
+      margin-top: 10px;
+      padding: 6px 16px;
+      border-radius: 999px;
+      border: none;
+      cursor: pointer;
+      font-weight: 600;
+      background: linear-gradient(135deg, #22c55e, #38bdf8, #a855f7);
+      color: #020617;
+      font-size: 14px;
+    }
+    ::selection {
+      background: transparent;
+    }
+  </style>
+</head>
+<body oncontextmenu="return false;">
+  <div id="wrapper">
+    <canvas id="quizCanvas"></canvas>
+    <div id="securityOverlay">
+      <h2>Quiz restarted for security</h2>
+      <p>The activity was reset because the tab or app was not active. Tap the button to start again with new random questions.</p>
+      <button id="resumeBtn">Start again</button>
+    </div>
+  </div>
+
+  <script>
+    // ===== SECURITY: BLOCK COPY / SHORTCUTS =====
+    document.addEventListener('copy', e => e.preventDefault());
+    document.addEventListener('cut', e => e.preventDefault());
+    document.addEventListener('paste', e => e.preventDefault());
+    document.addEventListener('keydown', e => {
+      const key = e.key.toLowerCase();
+      if (
+        (e.ctrlKey && ['c','x','u','s','p'].includes(key)) ||
+        (e.ctrlKey && e.shiftKey && ['i','j','c'].includes(key)) ||
+        e.key === 'F12'
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    });
+
+    const overlay = document.getElementById('securityOverlay');
+    const resumeBtn = document.getElementById('resumeBtn');
+    let pausedForBlur = false;
+    let needsReset = false;
+
+    function triggerSecurityReset() {
+      pausedForBlur = true;
+      needsReset = true;
+      overlay.style.display = 'flex';
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) triggerSecurityReset();
+    });
+    window.addEventListener('blur', () => {
+      triggerSecurityReset();
+    });
+    resumeBtn.addEventListener('click', () => {
+      overlay.style.display = 'none';
+      pausedForBlur = false;
+      if (needsReset) {
+        startQuiz();
+        needsReset = false;
+      }
+    });
+
+    // ===== CANVAS & STATE =====
+    const canvas = document.getElementById('quizCanvas');
+    const ctx = canvas.getContext('2d');
+
+    let W = 720;
+    let H = 1024;
+    let baseFont = 15;
+
+    let quizStarted = false;
+    let currentIndex = 0;
+    let score = 0;
+    let shuffledQuestions = [];
+    let currentOptionRects = [];
+    let showFeedback = false;
+    let feedbackText = '';
+    let waitingNext = false;
+
+    // ===== QUESTIONS (same set) =====
+    const questions = [
+      {
+        passage: "Last Saturday, the local sports center organized a charity run to collect money for a children’s hospital. The race started at 9:30 in the morning, and people could choose between a 3-kilometer or a 5-kilometer route. In total, 230 runners joined the event, including families with small children. After the race, volunteers gave out water, fruit, and free T-shirts with the logo “Run for Hope 2024”. The organizers were very happy because they collected 4,500 dollars in donations.",
+        question: "What time did the charity run start?",
+        options: ["At 9:30 a.m.", "At 5:00 p.m.", "At 3:00 a.m."],
+        correct: 0
+      },
+      {
+        passage: "The city museum has a new exhibition about dinosaurs. It opened on April 3rd and will stay open until July 30th. Visitors can see big skeletons, interactive screens, and short documentary films. From Monday to Friday, the museum opens at 10:00 a.m. and closes at 6:00 p.m. On weekends, it closes one hour later. A ticket for adults costs 8 euros, while students and children pay only 4 euros.",
+        question: "How much does a child pay for a ticket?",
+        options: ["10 euros", "8 euros", "4 euros"],
+        correct: 2
+      },
+      {
+        passage: "Marta works in a small bakery in the center of town. She usually starts work at 6:15 in the morning because many customers buy bread before going to work. On Mondays and Tuesdays, she finishes at 2:00 p.m., but on Fridays she stays until 4:30 p.m. because the bakery is very busy. Every Wednesday, she prepares more than 80 chocolate cakes for a local café.",
+        question: "On which day does Marta work until 4:30 p.m.?",
+        options: ["Monday", "Friday", "Wednesday"],
+        correct: 1
+      },
+      {
+        passage: "Last summer, Daniel and his family went on holiday to the mountains. They stayed in a small hotel near a lake for ten days. During the day, they went hiking, took photos of animals, and had picnics near the water. One day they rented bicycles and rode 25 kilometers along a special path. At night, they often sat on the balcony and looked at the stars.",
+        question: "How long did Daniel’s family stay in the hotel?",
+        options: ["Ten days", "Twenty-five days", "Five days"],
+        correct: 0
+      },
+      {
+        passage: "The English Club at River High School meets every Thursday after classes. The club has 18 members this year: 11 girls and 7 boys. They usually practice conversation, play vocabulary games, and sometimes watch short films in English. At the end of the semester, they organize a small talent show where students sing songs or act in short plays.",
+        question: "How many boys are in the English Club?",
+        options: ["7", "11", "18"],
+        correct: 0
+      },
+      {
+        passage: "A new coffee shop called “Morning Cloud” opened last month in Sofia Street. It offers different kinds of coffee, tea, and fresh juice. From Monday to Friday, it opens at 7:00 a.m., but on Saturdays and Sundays it opens later, at 8:30 a.m. Many office workers stop there before going to work. The most popular drink is a large cappuccino, which costs 2.80 euros.",
+        question: "At what time does “Morning Cloud” open on weekends?",
+        options: ["7:00 a.m.", "8:30 a.m.", "2:30 p.m."],
+        correct: 1
+      },
+      {
+        passage: "The school library has a special reading challenge for students. From March 1st to March 31st, students try to read as many books as possible. If a student reads at least six books, they receive a small prize. Last year, 95 students joined the challenge, but only 42 of them finished all six books. The most active reader was Julia, who read 13 books in one month.",
+        question: "How many books did Julia read?",
+        options: ["6", "13", "42"],
+        correct: 1
+      },
+      {
+        passage: "On Sunday, there was a cultural festival in the main square. People from different countries had small stands where they sold traditional food and crafts. There were stalls from Mexico, Japan, Italy, and Morocco. The Japanese stand sold sushi and green tea, while the Italian stand offered pizza slices and homemade ice cream. Many visitors said the Moroccan mint tea was their favorite drink.",
+        question: "Which stand sold sushi?",
+        options: ["The Japanese stand", "The Italian stand", "The Moroccan stand"],
+        correct: 0
+      },
+      {
+        passage: "In Tom’s city, buses are very important. The first bus leaves the station at 5:40 a.m., and the last bus returns at 11:20 p.m. A single ticket costs 1.50 euros, but people can buy a day card for 4 euros and use the bus many times. On weekdays, buses come every 10 minutes during the morning, but at night they come every 30 minutes.",
+        question: "How much does a single bus ticket cost?",
+        options: ["4 euros", "1.50 euros", "10 euros"],
+        correct: 1
+      },
+      {
+        passage: "The science teacher asked her students to prepare a simple experiment at home. They had one week to do it and then present it in class. Anna decided to build a small volcano using baking soda and vinegar. She spent three evenings working on it and used red food coloring to make the lava look real. She presented her experiment on Friday and received the highest grade in the class.",
+        question: "What did Anna use to make the lava look real?",
+        options: ["Red food coloring", "Blue paint", "Orange juice"],
+        correct: 0
+      },
+      {
+        passage: "Every winter, the local skating rink opens for three months. This year it opened on December 5th and will close on March 5th. Tickets are cheaper on weekdays: only 3 euros. On Saturdays and Sundays, tickets cost 4.50 euros because more people come. Children under six can enter for free if they wear a helmet. Last Saturday, more than 300 people visited the rink.",
+        question: "How much is a ticket on weekdays?",
+        options: ["3 euros", "4.50 euros", "It is free"],
+        correct: 0
+      },
+      {
+        passage: "Carla’s language school offers evening courses for adults. The English course starts at 6:00 p.m. and finishes at 7:30 p.m. on Mondays and Wednesdays. The Spanish course is on Tuesdays and Thursdays from 7:00 p.m. to 8:30 p.m. On Friday there is a conversation club from 6:30 p.m. to 8:00 p.m. Students can join the club for free if they are already in a course.",
+        question: "On which days does the English course take place?",
+        options: ["Monday and Wednesday", "Tuesday and Thursday", "Friday only"],
+        correct: 0
+      },
+      {
+        passage: "The small town of Greenhill celebrates “Tree Day” every April. This year, the event took place on April 14th in the central park. Volunteers planted 150 new trees, including oaks, pines, and cherry trees. The mayor gave a short speech at 10:15 a.m., thanking the local school, which sent 40 students to help. After the activity, everyone received a sandwich and a bottle of water.",
+        question: "How many new trees were planted on “Tree Day”?",
+        options: ["40", "150", "14"],
+        correct: 1
+      },
+      {
+        passage: "Laura works as a nurse in a hospital. She usually works night shifts from 10:00 p.m. to 6:00 a.m. Three nights a week she works on the emergency floor, and the other two nights she works in the children’s area. During her breaks, she drinks tea and sometimes eats fruit. She sleeps from 8:00 a.m. to 2:00 p.m. on the days after her shift.",
+        question: "How many hours does Laura usually sleep after a night shift?",
+        options: ["4 hours", "6 hours", "8 hours"],
+        correct: 1
+      },
+      {
+        passage: "Last weekend, the Brown family visited an animal shelter. They wanted to adopt a pet. At the shelter there were 12 dogs, 9 cats, and 4 rabbits. The children liked a small brown dog called Rocky and a white cat called Snow. After talking to the staff, the family decided to adopt Rocky because he was very friendly and needed a lot of exercise.",
+        question: "How many cats were at the shelter?",
+        options: ["9", "12", "4"],
+        correct: 0
+      },
+      {
+        passage: "On Monday morning, Mr. Harris gave his students a surprise quiz. The quiz had ten questions, and students had 20 minutes to finish it. Seven questions were multiple choice and three questions were short answers. After collecting the papers, Mr. Harris told the class that anyone with a score of 8 or more would receive a small chocolate bar the next day.",
+        question: "How many questions were short answers?",
+        options: ["3", "7", "10"],
+        correct: 0
+      },
+      {
+        passage: "The local cinema is showing a popular adventure film this week. The film lasts 124 minutes and has English audio with subtitles in Spanish. There are three showtimes every day: 3:15 p.m., 6:00 p.m., and 8:45 p.m. On Wednesday, tickets are cheaper, and many students go after school. The cinema recommends arriving 15 minutes before the film starts.",
+        question: "At what time does the last show of the film start?",
+        options: ["3:15 p.m.", "8:45 p.m.", "6:00 p.m."],
+        correct: 1
+      },
+      {
+        passage: "Sophie is planning a birthday party for her little brother. She wants to invite 10 of his friends from school. She already bought 12 balloons, 2 large pizzas, and a chocolate cake. She will organize three games: musical chairs, a treasure hunt, and a quiz about animals. The party will start at 4:00 p.m. and finish at 6:30 p.m. in their living room.",
+        question: "How many friends does Sophie want to invite?",
+        options: ["12", "10", "3"],
+        correct: 1
+      },
+      {
+        passage: "In May, the weather in Carlos’s city changes a lot. On some days the temperature reaches 28°C in the afternoon, but on other days it falls to 15°C. Last week it rained on Monday, Tuesday, and Friday, but the other days were sunny. Carlos checks the weather app every morning before deciding what to wear to school.",
+        question: "On how many days did it rain last week?",
+        options: ["Three days", "Five days", "Two days"],
+        correct: 0
+      },
+      {
+        passage: "The school cafeteria offers a special lunch menu every Wednesday. Students can choose one main dish, one drink, and one dessert. This week, the main dishes are pasta with tomato sauce, grilled chicken with rice, and vegetable soup. For dessert, they can choose fruit salad, chocolate pudding, or yogurt. The menu costs 5.50 euros, including the drink.",
+        question: "Which of these is a main dish on the menu?",
+        options: ["Fruit salad", "Grilled chicken with rice", "Yogurt"],
+        correct: 1
+      },
+      {
+        passage: "Rita joined a fitness club in January. She decided to go three times a week: on Monday, Wednesday, and Saturday. Each visit lasts about one hour. She usually spends 20 minutes on the treadmill, 20 minutes lifting light weights, and 20 minutes stretching. At the end of the month, she counted 13 visits in total, because she missed one Saturday when she was sick.",
+        question: "On which day does Rita NOT usually go to the gym?",
+        options: ["Wednesday", "Saturday", "Friday"],
+        correct: 2
+      },
+      {
+        passage: "The Green Market is a small place where local farmers sell their products. It is open only on Fridays from 8:00 a.m. to 1:00 p.m. Customers can buy fresh vegetables, fruit, eggs, and homemade cheese. One farmer sells honey in small jars for 3.20 euros each. Another farmer sells a bag of six apples for 2 euros.",
+        question: "On which day of the week is the Green Market open?",
+        options: ["Friday", "Sunday", "Monday"],
+        correct: 0
+      },
+      {
+        passage: "During the summer camp, students sleep in small cabins near the lake. Each cabin has four beds, one small bathroom, and a table with four chairs. There are 12 cabins in total. This year, 44 students joined the camp, so some cabins are not completely full. The camp lasts two weeks, from July 10th to July 24th.",
+        question: "How many cabins are there at the camp?",
+        options: ["4", "12", "44"],
+        correct: 1
+      },
+      {
+        passage: "Mr. Lee has three children: Emily, who is 15, Noah, who is 12, and Lucas, who is 8. Every Saturday morning they clean the house together. Emily vacuums the living room and the bedrooms. Noah washes the dishes and takes out the trash. Lucas helps by watering the plants on the balcony. When they finish, their father buys them ice cream.",
+        question: "How old is Noah?",
+        options: ["8", "12", "15"],
+        correct: 1
+      },
+      {
+        passage: "The “Books & Coffee” shop has a loyalty card for its customers. Each time a customer buys a drink, they receive one stamp on the card. After collecting 9 stamps, the next drink is free. Maria already has 7 stamps on her card. Today she plans to buy one latte in the morning and one tea in the afternoon.",
+        question: "After today, how many free drinks will Maria receive?",
+        options: ["One", "Two", "None"],
+        correct: 0
+      },
+      {
+        passage: "The local newspaper has a page with weekend events. This Saturday there is a concert in the park at 5:00 p.m., a football match at the stadium at 7:30 p.m., and a small art exhibition in the city hall from 2:00 p.m. to 6:00 p.m. On Sunday, there is only one event: a family picnic organized by the community center at 11:00 a.m. near the river.",
+        question: "Which event on Saturday starts the latest?",
+        options: ["The concert in the park", "The football match", "The art exhibition"],
+        correct: 1
+      },
+      {
+        passage: "Nina ordered a book online on September 2nd. The website said the delivery would take between three and five working days. Her order was sent on September 3rd, and she received a message that the package arrived at the local post office on September 7th. However, she only went to pick it up on September 9th because she was busy with exams.",
+        question: "On which date did the package arrive at the local post office?",
+        options: ["September 7th", "September 3rd", "September 9th"],
+        correct: 0
+      },
+      {
+        passage: "The school choir has practice twice a week in the music room. On Tuesdays they practice from 3:30 p.m. to 4:30 p.m., and on Thursdays from 4:00 p.m. to 5:00 p.m. There are 22 students in the choir this year. The teacher wants them to sing three songs at the winter concert in December.",
+        question: "How many times a week does the choir practice?",
+        options: ["Two times", "Three times", "Once"],
+        correct: 0
+      },
+      {
+        passage: "A small electronics shop is having a sale on headphones. The normal price is 40 euros, but this week there is a 25% discount. Many students from the nearby school decided to buy them because they also receive a free carrying case. The shop only has 30 pairs in stock, and by Wednesday afternoon they have already sold 18 pairs.",
+        question: "How many pairs of headphones are still in stock on Wednesday afternoon?",
+        options: ["12 pairs", "18 pairs", "30 pairs"],
+        correct: 0
+      },
+      {
+        passage: "Oliver keeps a record of the time he spends on different activities in one day. Yesterday he slept for 8 hours, went to school for 7 hours, did homework for 2 hours, and played video games for 1 hour. He also spent 1 hour helping his parents cook dinner and 1 hour walking the dog.",
+        question: "How many hours did Oliver spend helping his parents and walking the dog together?",
+        options: ["2 hours", "3 hours", "4 hours"],
+        correct: 0
+      }
+    ];
+
+    // ===== HELPERS =====
+    function shuffle(array) {
+      for (let i = array.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [array[i], array[j]] = [array[j], array[i]];
+      }
+      return array;
+    }
+
+    function wrapText(text, x, y, maxWidth, lineHeight) {
+      const words = text.split(' ');
+      let line = '';
+      for (let n = 0; n < words.length; n++) {
+        const testLine = line + words[n] + ' ';
+        const metrics = ctx.measureText(testLine);
+        if (metrics.width > maxWidth && n > 0) {
+          ctx.fillText(line, x, y);
+          line = words[n] + ' ';
+          y += lineHeight;
+        } else {
+          line = testLine;
+        }
+      }
+      ctx.fillText(line, x, y);
+      return y;
+    }
+
+    function roundRect(x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    }
+
+    function resizeCanvas() {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const paddingFactor = 0.96;
+      const newW = vw * paddingFactor;
+      const newH = vh * paddingFactor;
+      canvas.width = newW;
+      canvas.height = newH;
+      W = newW;
+      H = newH;
+
+      baseFont = Math.max(15, Math.round((H / 1024) * 15));
+
+      if (!quizStarted) drawStartScreen();
+      else if (currentIndex >= shuffledQuestions.length) drawEndScreen();
+      else drawQuestion();
+    }
+
+    // ===== DRAW SCREENS =====
+    function drawStartScreen() {
+      ctx.clearRect(0,0,W,H);
+      const grad = ctx.createRadialGradient(W/2, 0, 80, W/2, H, 800);
+      grad.addColorStop(0, '#38bdf8');
+      grad.addColorStop(0.4, '#0f172a');
+      grad.addColorStop(1, '#020617');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0,0,W,H);
+
+      const marginX = W * 0.09;
+      const marginY = H * 0.14;
+
+      ctx.fillStyle = 'rgba(15,23,42,0.88)';
+      roundRect(marginX, marginY, W - marginX*2, H - marginY*2.4, 26);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(148,163,184,0.8)';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+
+      ctx.fillStyle = '#e5e7eb';
+      ctx.font = '700 ' + Math.round(H*0.03) + 'px Poppins';
+      ctx.fillText('SCANNING PRACTICE QUIZ', marginX + 26, marginY + 48);
+
+      ctx.font = '400 ' + Math.round(H*0.018) + 'px Poppins';
+      const intro = "Use SCANNING to find specific details in the long texts. Read the QUESTION first, look for clue words, and move your eyes quickly. Tap the correct option for each item.";
+      wrapText(intro, marginX + 26, marginY + 88, W - marginX*2.6, H*0.03);
+
+      ctx.font = '600 ' + Math.round(H*0.018) + 'px Poppins';
+      ctx.fillStyle = '#a5b4fc';
+      wrapText('There are 30 questions. Your score will appear at the end.', marginX + 26, marginY + 150, W - marginX*2.6, H*0.028);
+
+      const btnWidth = Math.min(260, W * 0.55);
+      const btnHeight = Math.max(44, H * 0.07);
+      const btnX = (W - btnWidth) / 2;
+      const btnY = H * 0.62;
+
+      ctx.save();
+      const gradBtn = ctx.createLinearGradient(btnX, btnY, btnX + btnWidth, btnY + btnHeight);
+      gradBtn.addColorStop(0, '#22c55e');
+      gradBtn.addColorStop(0.5, '#38bdf8');
+      gradBtn.addColorStop(1, '#a855f7');
+      ctx.fillStyle = gradBtn;
+      ctx.shadowColor = 'rgba(15,23,42,0.9)';
+      ctx.shadowBlur = 14;
+      ctx.shadowOffsetY = 6;
+      roundRect(btnX, btnY, btnWidth, btnHeight, btnHeight/2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.fillStyle = '#020617';
+      ctx.font = '700 ' + Math.round(H*0.022) + 'px Poppins';
+      ctx.textAlign = 'center';
+      ctx.fillText('TAP TO START', W/2, btnY + btnHeight/2 + 6);
+      ctx.textAlign = 'left';
+    }
+
+    function drawQuestion() {
+      ctx.clearRect(0,0,W,H);
+
+      const marginX = W * 0.06;
+      const marginY = H * 0.05;
+
+      // Outer card
+      ctx.fillStyle = 'rgba(15,23,42,0.98)';
+      roundRect(marginX, marginY, W - marginX*2, H - marginY*2, 26);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(59,130,246,0.9)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      const qObj = shuffledQuestions[currentIndex];
+
+      // Header
+      const headerH = H * 0.08;
+      ctx.fillStyle = '#1d4ed8';
+      roundRect(marginX, marginY, W - marginX*2, headerH, 26);
+      ctx.fill();
+
+      ctx.fillStyle = '#e5e7eb';
+      ctx.font = '600 ' + Math.round(H*0.026) + 'px Poppins';
+      ctx.fillText('Scanning Practice', marginX + 24, marginY + headerH*0.65);
+
+      ctx.font = '400 ' + Math.round(H*0.02) + 'px Poppins';
+      const headerRight = `Q ${currentIndex+1} / ${shuffledQuestions.length}   |   Score: ${score}`;
+      const metrics = ctx.measureText(headerRight);
+      ctx.fillText(headerRight, W - marginX - 24 - metrics.width, marginY + headerH*0.65);
+
+      // TEXT PANEL
+      const innerMargin = marginX + 20;
+      const textPanelY = marginY + headerH + H*0.02;
+      const textPanelH = H * 0.46;
+      ctx.fillStyle = 'rgba(15,23,42,0.96)';
+      roundRect(innerMargin, textPanelY, W - innerMargin*2, textPanelH, 18);
+      ctx.fill();
+
+      let y = textPanelY + H*0.04;
+      ctx.fillStyle = '#a5b4fc';
+      ctx.font = '600 ' + Math.round(H*0.022) + 'px Poppins';
+      ctx.fillText('Text', innerMargin + 18, y);
+      y += H*0.03;
+
+      ctx.fillStyle = '#e5e7eb';
+      ctx.font = '400 ' + baseFont + 'px Poppins';
+      y = wrapText(qObj.passage, innerMargin + 18, y, W - innerMargin*2.4, H*0.03);
+      y += H*0.02;
+
+      ctx.fillStyle = '#a5b4fc';
+      ctx.font = '600 ' + Math.round(H*0.021) + 'px Poppins';
+      y = wrapText('Question: ' + qObj.question, innerMargin + 18, y, W - innerMargin*2.4, H*0.03);
+
+      // OPTIONS PANEL
+      const optionsPanelY = textPanelY + textPanelH + H*0.03;
+      const optionsPanelH = H - optionsPanelY - marginY - H*0.03;
+      ctx.fillStyle = 'rgba(15,23,42,0.96)';
+      roundRect(innerMargin, optionsPanelY, W - innerMargin*2, optionsPanelH, 18);
+      ctx.fill();
+
+      let labelY = optionsPanelY + H*0.035;
+      ctx.fillStyle = '#a5b4fc';
+      ctx.font = '600 ' + Math.round(H*0.021) + 'px Poppins';
+      ctx.fillText('Choose the correct answer:', innerMargin + 18, labelY);
+      labelY += H*0.02;
+
+      const optHeight = Math.max(46, optionsPanelH * 0.22);
+      const optGap = (optionsPanelH - (optHeight*3) - H*0.04) / 2;
+      const optWidth = W - innerMargin*2.4;
+      const startX = innerMargin + 18;
+      let startY = optionsPanelY + H*0.06;
+
+      currentOptionRects = [];
+      const indices = shuffle([0,1,2]);
+      const labels = ['A', 'B', 'C'];
+
+      for (let i = 0; i < indices.length; i++) {
+        const idx = indices[i];
+        const optY = startY + i * (optHeight + optGap);
+        const rect = {x:startX, y:optY, w:optWidth, h:optHeight, optionIndex: idx};
+        currentOptionRects.push(rect);
+
+        const grad = ctx.createLinearGradient(startX, optY, startX + optWidth, optY + optHeight);
+        grad.addColorStop(0, 'rgba(30,64,175,0.96)');
+        grad.addColorStop(1, 'rgba(15,23,42,0.98)');
+        ctx.fillStyle = grad;
+        roundRect(startX, optY, optWidth, optHeight, optHeight*0.35);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(148,163,184,0.7)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Letter circle
+        const circleR = optHeight * 0.22;
+        const circleX = startX + 26;
+        const circleY = optY + optHeight/2;
+        ctx.fillStyle = '#eff6ff';
+        ctx.beginPath();
+        ctx.arc(circleX, circleY, circleR, 0, Math.PI*2);
+        ctx.fill();
+        ctx.fillStyle = '#1d4ed8';
+        ctx.font = '700 ' + Math.round(circleR*1.2) + 'px Poppins';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(labels[i], circleX, circleY);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+
+        // Option text
+        ctx.fillStyle = '#e5e7eb';
+        ctx.font = '400 ' + baseFont + 'px Poppins';
+        wrapText(qObj.options[idx], circleX + circleR + 16, optY + optHeight*0.6, optWidth - (circleX + circleR + 32 - startX), H*0.026);
+      }
+
+      if (showFeedback) {
+        ctx.fillStyle = 'rgba(15,23,42,0.96)';
+        const fbH = H*0.06;
+        roundRect(marginX + 20, marginY + H - marginY*1.8 - fbH, W - (marginX + 20)*2, fbH, 18);
+        ctx.fill();
+        ctx.font = '600 ' + Math.round(H*0.018) + 'px Poppins';
+        ctx.fillStyle = '#f9fafb';
+        ctx.fillText(feedbackText, marginX + 32, marginY + H - marginY*1.8 - fbH/2);
+      }
+    }
+
+    function drawEndScreen() {
+      ctx.clearRect(0,0,W,H);
+      ctx.fillStyle = '#020617';
+      ctx.fillRect(0,0,W,H);
+
+      const marginX = W * 0.12;
+      const marginY = H * 0.2;
+
+      ctx.fillStyle = 'rgba(15,23,42,0.96)';
+      roundRect(marginX, marginY, W - marginX*2, H - marginY*2.4, 26);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(59,130,246,0.85)';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      ctx.fillStyle = '#e5e7eb';
+      ctx.font = '700 ' + Math.round(H*0.03) + 'px Poppins';
+      ctx.fillText('Quiz Finished', marginX + 32, marginY + 48);
+
+      ctx.font = '400 ' + Math.round(H*0.02) + 'px Poppins';
+      const msg = `You answered ${score} out of ${shuffledQuestions.length} questions correctly.`;
+      let y = wrapText(msg, marginX + 32, marginY + 88, W - marginX*2.6, H*0.03);
+      y += H*0.02;
+
+      ctx.font = '400 ' + Math.round(H*0.018) + 'px Poppins';
+      wrapText('You can close this window or reload the page to try again with the questions in a different order.', marginX + 32, y, W - marginX*2.6, H*0.026);
+    }
+
+    // ===== FLOW =====
+    function startQuiz() {
+      shuffledQuestions = shuffle(questions.slice());
+      currentIndex = 0;
+      score = 0;
+      quizStarted = true;
+      showFeedback = false;
+      feedbackText = '';
+      waitingNext = false;
+      drawQuestion();
+    }
+
+    canvas.addEventListener('click', (e) => {
+      if (pausedForBlur) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+
+      if (!quizStarted) {
+        startQuiz();
+        return;
+      }
+      if (waitingNext) return;
+
+      const qObj = shuffledQuestions[currentIndex];
+      for (const opt of currentOptionRects) {
+        if (x >= opt.x && x <= opt.x + opt.w && y >= opt.y && y <= opt.y + opt.h) {
+          const chosen = opt.optionIndex;
+          const isCorrect = chosen === qObj.correct;
+          if (isCorrect) {
+            score++;
+            feedbackText = '✅ Correct! Good use of scanning.';
+          } else {
+            feedbackText = '❌ Not correct. The right answer was: ' + qObj.options[qObj.correct];
+          }
+          showFeedback = true;
+          waitingNext = true;
+          drawQuestion();
+          setTimeout(() => {
+            showFeedback = false;
+            waitingNext = false;
+            currentIndex++;
+            if (currentIndex >= shuffledQuestions.length) drawEndScreen();
+            else drawQuestion();
+          }, 1100);
+          break;
+        }
+      }
+    });
+
+    window.addEventListener('resize', resizeCanvas);
+
+    resizeCanvas();
+  </script>
+</body>
+</html>
